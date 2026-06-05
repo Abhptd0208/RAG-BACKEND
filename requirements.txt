@@ -9,3 +9,6 @@ pillow
 unstructured
 python-multipart
 supabase
+python-dotenv
+requests
+pymupdf
