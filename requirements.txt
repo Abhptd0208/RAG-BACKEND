@@ -1,0 +1,9 @@
+fastapi
+uvicorn
+pydantic
+langchain-huggingface
+langchain-experimental
+langchain-chroma
+pytesseract
+pillow
+unstructured
