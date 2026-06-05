@@ -12,7 +12,7 @@ from langchain_text_splitters import RecursiveCharacterTextSplitter
 from langchain_core.documents import Document
 
 from langchain_huggingface import HuggingFaceEndpoint, HuggingFaceEmbeddings, ChatHuggingFace
-from langchain_experimental.text_splitter import SemanticChunker
+from langchain_huggingface.embeddings import HuggingFaceEndpointEmbeddings
 
 from supabase.client import Client, create_client
 from langchain_community.vectorstores import SupabaseVectorStore
@@ -49,23 +49,27 @@ SUPPORTED_LOADERS = {
 
 IMAGE_EXTENSIONS = [".png", ".jpg", ".jpeg"]
 
-embeddings = HuggingFaceEmbeddings(model_name="sentence-transformers/all-MiniLM-L6-v2")
+HF_TOKEN = os.getenv("HF_TOKEN")
+SUPABASE_URL = os.getenv("SUPABASE_URL")
+SUPABASE_KEY = os.getenv("SUPABASE_KEY")
+
+if not SUPABASE_URL or not SUPABASE_KEY:
+    print("WARNING: Supabase credentials missing from the environment variables.")
+
+embeddings = HuggingFaceEndpointEmbeddings(
+    model="sentence-transformers/all-MiniLM-L6-v2",
+    huggingfacehub_api_token=HF_TOKEN
+)
 
 base_llm = HuggingFaceEndpoint(
     repo_id="meta-llama/Meta-Llama-3-8B-Instruct",
     task="conversational",
     max_new_tokens=512,
     temperature=0.1,
-    huggingfacehub_api_token=os.getenv("HF_TOKEN")
+    huggingfacehub_api_token=HF_TOKEN
 )
 
 llm = ChatHuggingFace(llm=base_llm)
-
-SUPABASE_URL = os.getenv("SUPABASE_URL")
-SUPABASE_KEY = os.getenv("SUPABASE_KEY")
-
-if not SUPABASE_URL or not SUPABASE_KEY:
-    print("WARNING: Supabase credentials missing from the environment variables.")
 
 supabase_client: Client = create_client(SUPABASE_URL, SUPABASE_KEY) if (SUPABASE_URL and SUPABASE_KEY) else None
 
@@ -78,7 +82,6 @@ vectorstore = SupabaseVectorStore(
 
 @app.post("/upload")
 async def upload_file(file: UploadFile = File(...)):
-
     file_ext = os.path.splitext(file.filename)[1].lower()
     if file_ext not in SUPPORTED_LOADERS and file_ext not in IMAGE_EXTENSIONS:
         raise HTTPException(
@@ -103,7 +106,6 @@ async def upload_file(file: UploadFile = File(...)):
             
             documents = [Document(page_content=extracted_text, metadata={"source": file.filename})]
 
-
         else:
             loader_class = SUPPORTED_LOADERS[file_ext]
             loader = loader_class(temp_path)
@@ -113,7 +115,7 @@ async def upload_file(file: UploadFile = File(...)):
             chunk_size = 2000,
             chunk_overlap = 200
         )
-        chunks=text_splitter.split_documents(documents)
+        chunks = text_splitter.split_documents(documents)
 
         for i, chunk in enumerate(chunks):
             chunk.metadata["chunk_id"] = i
@@ -144,8 +146,7 @@ async def ask_question(request: QuestionRequest):
             search_type="similarity",
             search_kwargs={
                 "k": 7,
-                "filter":{"source": request.filename} 
-
+                "filter": {"source": request.filename} 
             }
         )
 
@@ -165,21 +166,15 @@ Answer:"""
                 return ""
             return "\n\n".join(f"[Source: {d.metadata.get('source', 'unknown')}]\n{d.page_content}" for d in docs)
 
-        # Build a clean chain that expects a plain dictionary with "context" and "question"
         rag_chain = prompt | llm | StrOutputParser()
 
         print(f"🔍 Searching Supabase for question: {request.question}")
         
-        # 1. Fetch relevant documents manually using the retriever
         docs = retriever.invoke(request.question)
-
         print(f"📄 RETRIEVED CHUNKS: {[d.page_content for d in docs]}")
         
-        # 2. Format those documents into your context string
         context_string = format_docs(docs)
         
-        # 3. Pass a standard Python dictionary straight into the chain invoke
-        # This keeps Pydantic completely out of LangChain's internal classes!
         answer = rag_chain.invoke({
             "context": context_string,
             "question": request.question
