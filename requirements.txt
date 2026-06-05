@@ -7,3 +7,4 @@ langchain-chroma
 pytesseract
 pillow
 unstructured
+python-multipart
